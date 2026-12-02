@@ -1,5 +1,9 @@
 import {
   getControllers,
+  getExperiment,
+  type ConfigRequest,
+  type SKpiConfigRequest,
+  type SliceRequest,
   getClientCapabilities,
   getClientSlices,
   getClientNetworkStatus,
@@ -10,7 +14,7 @@ import {
   sendSKpiControl,
   sendEricssonThresholds,
   sendEricssonLiveMetrics,
-} from "@/lib/orchestratorApi";
+} from "./orchestratorApi";
 
 type TestStatus = "passed" | "failed";
 
@@ -28,17 +32,14 @@ export interface OrchestratorEndpointTestResult {
 
 interface RunEndpointTestsOptions {
   clientId: string;
-  clientConfigPayload: unknown;
-  skpiConfigPayload: unknown;
+  clientConfigPayload: ConfigRequest;
+  skpiConfigPayload: SKpiConfigRequest;
   ericssonThresholdsPayload: {
     high: number;
     low: number;
   };
-  slicePayload?: {
-    sst: number;
-    sd: number;
-    l4s_mode: "enabled" | "disabled";
-  };
+  slicePayload?: SliceRequest;
+  allowMutations?: boolean;
   controlAction?: ControlAction;
 }
 
@@ -57,28 +58,6 @@ async function runTest(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
 
-    const bodyLooksValidButControllerMissing =
-      message.includes("is not registered") ||
-      message.includes("Controller") ||
-      message.includes("S_KPI Controller is not registered") ||
-      message.includes("Ericsson Controller is not registered");
-
-    const isValidationError =
-      message.includes("422") ||
-      message.includes("Unprocessable Entity") ||
-      message.includes("Field required") ||
-      message.includes("missing");
-
-    if (bodyLooksValidButControllerMissing && !isValidationError) {
-      return {
-        ...test,
-        status: "passed",
-        response:
-          "Request body accepted by schema. Endpoint failed only because the target controller is not registered.",
-        note: `${test.note ?? ""} Body validation passed; controller registration is missing.`,
-      };
-    }
-
     return {
       ...test,
       status: "failed",
@@ -92,49 +71,17 @@ export async function runOrchestratorEndpointTests({
   skpiConfigPayload,
   ericssonThresholdsPayload,
   slicePayload = {
-    sst: 1,
-    sd: 82,
-    l4s_mode: "enabled",
+    SST: 1,
+    SD: 82,
   },
   controlAction = "pause",
+  allowMutations = false,
 }: RunEndpointTestsOptions): Promise<OrchestratorEndpointTestResult[]> {
-  const tests: Promise<OrchestratorEndpointTestResult>[] = [
-    runTest(
-      {
-        name: "List registered controllers",
-        method: "GET",
-        path: "/controllers",
-      },
-      () => getControllers(),
-    ),
-    runTest(
-      {
-        name: "Client capabilities",
-        method: "GET",
-        path: `/client_ctrl/${clientId}/capabilities`,
-        note: "Needs a registered client controller.",
-      },
-      () => getClientCapabilities(clientId),
-    ),
-    runTest(
-      {
-        name: "Client available slices",
-        method: "GET",
-        path: `/client_ctrl/${clientId}/network/get_slices`,
-        note: "Needs a registered client controller.",
-      },
-      () => getClientSlices(clientId),
-    ),
-    runTest(
-      {
-        name: "Client network status",
-        method: "GET",
-        path: `/client_ctrl/${clientId}/network/get_status`,
-        note: "Needs a registered client controller.",
-      },
-      () => getClientNetworkStatus(clientId),
-    ),
-    runTest(
+  const results = await runReadOnlyEndpointTests(clientId);
+  if (!allowMutations || results.some(result => result.status === "failed")) return results;
+  // Mutating tests are explicitly opt-in. Run one at a time; stop on first failure.
+  const tests: (() => Promise<OrchestratorEndpointTestResult>)[] = [
+    () => runTest(
       {
         name: "Client select slice",
         method: "POST",
@@ -143,7 +90,7 @@ export async function runOrchestratorEndpointTests({
       },
       () => selectClientSlice(clientId, slicePayload),
     ),
-    runTest(
+    () => runTest(
       {
         name: "Client configuration",
         method: "POST",
@@ -152,7 +99,7 @@ export async function runOrchestratorEndpointTests({
       },
       () => sendClientConfig(clientId, clientConfigPayload),
     ),
-    runTest(
+    () => runTest(
       {
         name: "Client control test",
         method: "POST",
@@ -161,7 +108,7 @@ export async function runOrchestratorEndpointTests({
       },
       () => sendClientControl(clientId, controlAction),
     ),
-    runTest(
+    () => runTest(
       {
         name: "Server-side KPI configuration",
         method: "POST",
@@ -170,7 +117,7 @@ export async function runOrchestratorEndpointTests({
       },
       () => sendSKpiConfig(skpiConfigPayload),
     ),
-    runTest(
+    () => runTest(
       {
         name: "Server-side KPI control",
         method: "POST",
@@ -179,7 +126,7 @@ export async function runOrchestratorEndpointTests({
       },
       () => sendSKpiControl(controlAction, clientId),
     ),
-    runTest(
+    () => runTest(
       {
         name: "Ericsson set thresholds",
         method: "POST",
@@ -188,7 +135,7 @@ export async function runOrchestratorEndpointTests({
       },
       () => sendEricssonThresholds(ericssonThresholdsPayload),
     ),
-    runTest(
+    () => runTest(
       {
         name: "Ericsson live metrics control",
         method: "POST",
@@ -199,5 +146,24 @@ export async function runOrchestratorEndpointTests({
     ),
   ];
 
-  return Promise.all(tests);
+  for (const test of tests) {
+    const result = await test();
+    results.push(result);
+    if (result.status === "failed") break;
+  }
+  return results;
+}
+
+// Safe first-stage checks: no configurations, traffic or controller removal.
+export async function runReadOnlyEndpointTests(clientId?: string): Promise<OrchestratorEndpointTestResult[]> {
+  const results = [
+    await runTest({ name: "List registered controllers", method: "GET", path: "/controllers" }, getControllers),
+    await runTest({ name: "Get experiment", method: "GET", path: "/experiment" }, getExperiment),
+  ];
+  if (clientId) {
+    for (const [suffix, fn] of [["/capabilities", getClientCapabilities], ["/network/get_slices", getClientSlices], ["/network/get_status", getClientNetworkStatus]] as const) {
+      results.push(await runTest({ name: suffix, method: "GET", path: `/client_ctrl/${clientId}${suffix}` }, () => fn(clientId)));
+    }
+  }
+  return results;
 }

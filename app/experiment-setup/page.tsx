@@ -156,6 +156,34 @@ const REGISTERED_CONTROLLERS: Controller[] = [
   { client_id: "client_3", client_type: "smart phone", l4s_capable: true },
 ];
 
+// UI-only presentation metadata. Keep API-facing client_id values unchanged.
+// These aliases are illustrative, not IDs confirmed by the Orchestrator.
+const CONTROLLER_PRESENTATION: Record<
+  ClientType,
+  { displayId: string; role: string; resources: string }
+> = {
+  client: {
+    displayId: "client_ctrl_0",
+    role: "Client Controller",
+    resources: "L4S / Classic client UEs",
+  },
+  kpi: {
+    displayId: "s_kpi_ctrl",
+    role: "Server-Side KPI Controller",
+    resources: "Client-server KPI measurements",
+  },
+  ericsson: {
+    displayId: "eric_ctrl",
+    role: "Ericsson Controller",
+    resources: "RAN parameters / AQM thresholds",
+  },
+  "smart phone": {
+    displayId: "android_ctrl",
+    role: "Android Smartphone Controller",
+    resources: "Android background-traffic UEs",
+  },
+};
+
 const CONTROLLER_CAPABILITIES: Record<string, ControllerCapabilities> = {
   client_0: {
     system: {
@@ -392,11 +420,11 @@ function toNullableNumber(value: string) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function mapMode(mode: ConfigurationMode) {
+function mapMode(mode: ConfigurationMode): "default" | "custom" {
   return mode === "Default" ? "default" : "custom";
 }
 
-function mapTrafficSource(source: TrafficSource) {
+function mapTrafficSource(source: TrafficSource): "local_file" | "docker_image" {
   return source === "Local File" ? "local_file" : "docker_image";
 }
 
@@ -1289,132 +1317,121 @@ export default function ExperimentSetup() {
 
         <Panel title="">
           <CollapsibleHeader
-            title="Management / Registered Controllers"
+            title="Management / Controller Roles"
             open={openSections.management}
             onClick={() => toggleSection("management")}
           />
 
           {openSections.management && (
-            <div className="mt-5 grid gap-6 lg:grid-cols-2">
-              <div>
-                <div className="metric-shell overflow-x-auto rounded-xl">
-                  <table className="w-full text-left text-sm">
-                    <thead className="bg-slate-200 text-slate-700">
-                      <tr>
-                        <th className="px-4 py-3">client_id</th>
-                        <th className="px-4 py-3">client_type</th>
-                        <th className="px-4 py-3">l4s_capable</th>
-                      </tr>
-                    </thead>
-
-                    <tbody>
-                      {REGISTERED_CONTROLLERS.map((controller) => (
+            <div className="mt-5 space-y-5">
+              <p className="text-sm text-slate-600">
+                Illustrative controller inventory. Display IDs are UI aliases;
+                the original backend IDs remain unchanged. This table does not
+                confirm live registration with the Orchestrator.
+              </p>
+              <div className="metric-shell overflow-x-auto rounded-xl">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-200 text-slate-700">
+                    <tr>
+                      <th className="px-4 py-3">Controller ID (display)</th>
+                      <th className="px-4 py-3">Controller Type</th>
+                      <th className="px-4 py-3">Managed Resources</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {REGISTERED_CONTROLLERS.map((controller) => {
+                      const presentation =
+                        CONTROLLER_PRESENTATION[controller.client_type];
+                      return (
                         <tr
                           key={controller.client_id}
                           className="border-t border-slate-200 hover:bg-cyan-50/70"
                         >
-                          <td className="px-4 py-3 font-medium">
-                            {controller.client_id}
+                          <td className="px-4 py-3">
+                            <span className="font-semibold">{presentation.displayId}</span>
+                            <span className="mt-1 block text-xs text-slate-500">
+                              Backend ID: {controller.client_id}
+                            </span>
                           </td>
                           <td className="px-4 py-3 text-slate-700">
-                            {controller.client_type}
+                            {presentation.role}
                           </td>
-                          <td className="px-4 py-3">
-                            <Badge
-                              color={
-                                controller.l4s_capable ? "emerald" : "slate"
-                              }
-                              label={controller.l4s_capable ? "true" : "false"}
-                            />
+                          <td className="px-4 py-3 text-slate-700">
+                            {presentation.resources}
                           </td>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
 
-                <div className="mt-5 grid gap-4 md:grid-cols-[1fr_auto]">
+              <div className="grid gap-5 lg:grid-cols-2">
+                <div className="space-y-4">
                   <Select
-                    label="Controller"
+                    label="Controller (demo)"
                     value={selectedControllerId}
                     onChange={setSelectedControllerId}
                     options={REGISTERED_CONTROLLERS.map((controller) => ({
-                      label: controller.client_id,
+                      label: `${CONTROLLER_PRESENTATION[controller.client_type].role} (${controller.client_id})`,
                       value: controller.client_id,
                     }))}
                   />
-
                   <button
                     onClick={loadDefaultConfiguration}
-                    className="self-end rounded-xl border border-cyan-700 bg-cyan-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-cyan-800"
+                    className="rounded-xl border border-cyan-700 bg-cyan-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-cyan-800"
                   >
                     Load Default Configuration
                   </button>
                 </div>
-              </div>
 
-              <div className="rounded-xl border border-slate-300 bg-white p-5">
-                <div className="mb-4 flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-slate-700">
-                      Get Capabilities / Controller
+                <div className="rounded-xl border border-slate-300 bg-white p-5">
+                  <p className="text-sm text-slate-700">Controller Details (demo)</p>
+                  <p className="mt-1 font-semibold">
+                    {selectedController
+                      ? CONTROLLER_PRESENTATION[selectedController.client_type].role
+                      : "No controller selected"}
+                  </p>
+                  {selectedController && (
+                    <p className="mt-1 text-xs text-slate-500">
+                      Backend ID: {selectedController.client_id}
                     </p>
-                    <p className="mt-1 font-semibold">
-                      {selectedController?.client_id}
+                  )}
+                  {selectedController && (
+                    <p className="mt-3 text-sm text-slate-700">
+                      Manages: {CONTROLLER_PRESENTATION[selectedController.client_type].resources}
                     </p>
-                  </div>
-
-                  <Badge
-                    color={
-                      selectedController?.l4s_capable ? "emerald" : "slate"
-                    }
-                    label={
-                      selectedController?.l4s_capable
-                        ? "L4S capable"
-                        : "non-L4S"
-                    }
-                  />
+                  )}
+                  {selectedCapabilities && (
+                    <div className="mt-4 grid gap-5 md:grid-cols-2">
+                      <div>
+                        <h4 className="mb-3 text-sm font-semibold text-cyan-800">
+                          Example System Properties
+                        </h4>
+                        <Detail label="os" value={selectedCapabilities.system.os} />
+                        <Detail label="architecture" value={selectedCapabilities.system.architecture} />
+                        <Detail label="cpu_cores" value={String(selectedCapabilities.system.cpu_cores)} />
+                        <Detail label="ram_gb" value={String(selectedCapabilities.system.ram_gb)} />
+                      </div>
+                      <div>
+                        <h4 className="mb-3 text-sm font-semibold text-cyan-800">
+                          L4S / Endpoint Information
+                        </h4>
+                        {selectedController?.client_type === "client" ? (
+                          <>
+                            <Detail label="example_l4s_enabled" value={String(selectedCapabilities.l4s.enabled)} />
+                            <Detail label="example_tcp_congestion_control" value={selectedCapabilities.l4s.tcp_congestion_control} />
+                          </>
+                        ) : (
+                          <p className="text-sm text-slate-600">
+                            L4S congestion-control capability belongs to the
+                            relevant traffic endpoints, not this controller role.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
-
-                {selectedCapabilities && (
-                  <div className="grid gap-6 md:grid-cols-2">
-                    <div>
-                      <h4 className="mb-3 text-sm font-semibold text-cyan-800">
-                        System
-                      </h4>
-                      <Detail
-                        label="os"
-                        value={selectedCapabilities.system.os}
-                      />
-                      <Detail
-                        label="architecture"
-                        value={selectedCapabilities.system.architecture}
-                      />
-                      <Detail
-                        label="cpu_cores"
-                        value={String(selectedCapabilities.system.cpu_cores)}
-                      />
-                      <Detail
-                        label="ram_gb"
-                        value={String(selectedCapabilities.system.ram_gb)}
-                      />
-                    </div>
-
-                    <div>
-                      <h4 className="mb-3 text-sm font-semibold text-cyan-800">
-                        L4S
-                      </h4>
-                      <Detail
-                        label="enabled"
-                        value={String(selectedCapabilities.l4s.enabled)}
-                      />
-                      <Detail
-                        label="tcp_congestion_control"
-                        value={selectedCapabilities.l4s.tcp_congestion_control}
-                      />
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
           )}
@@ -1482,13 +1499,13 @@ export default function ExperimentSetup() {
 
         <Panel title="Client Controller Configuration" className="mt-6">
           <p className="mb-5 text-sm text-slate-700">
-            Select a client controller, configure its network/PDU session, and
-            keep traffic ports synchronized with KPI parameters.
+            Select a configuration target and edit its existing network/PDU and
+            traffic settings. Controller roles and client UEs are distinct.
           </p>
 
           <div className="mb-6 grid gap-4 md:grid-cols-2">
             <Select
-              label="Client Controller"
+              label="Configuration Target (backend ID)"
               value={selectedClientControllerId}
               onChange={setSelectedClientControllerId}
               options={CONFIGURABLE_CLIENT_CONTROLLERS.map((controller) => ({
@@ -1502,8 +1519,9 @@ export default function ExperimentSetup() {
               <span className="font-semibold text-cyan-800">
                 {` ${selectedClientController?.client_id ?? selectedClientControllerId}`}
               </span>
-              . Each client keeps its own Client Controller and matching KPI
-              Controller configuration.
+              . These existing configuration entries are keyed by backend ID.
+              The Android entry is retained for compatibility; its separate
+              Android-control API integration is not implemented here.
             </div>
           </div>
 
